@@ -150,26 +150,29 @@ class FastFileFilter:
         self, path_lower: str, basename_lower: str, rel_lower: str | None = None
     ) -> bool:
         """Check if file passes exclude patterns (True = pass, False = excluded)."""
+        # When the file lies within project_path, evaluate excludes against the
+        # project-relative path so parent directories like .worktrees/ or
+        # .subactor/ do not exclude the analyzed project itself.
+        target_lower = rel_lower if rel_lower is not None else path_lower
+
         # Fast substring excludes
         for pattern in self._simple_excludes:
-            if pattern in path_lower or (rel_lower and pattern in rel_lower):
+            if pattern in target_lower:
                 return False
 
         # Fast combined regex check
         if self._combined_regex_excludes is not None:
             if (
-                self._combined_regex_excludes.match(path_lower)
+                self._combined_regex_excludes.match(target_lower)
                 or self._combined_regex_excludes.match(basename_lower)
-                or (rel_lower and self._combined_regex_excludes.match(rel_lower))
             ):
                 return False
         else:
             # Pre-compiled wildcard excludes
             for regex in self._regex_excludes:
                 if (
-                    regex.match(path_lower)
+                    regex.match(target_lower)
                     or regex.match(basename_lower)
-                    or (rel_lower and regex.match(rel_lower))
                 ):
                     return False
 
@@ -198,14 +201,23 @@ class FastFileFilter:
         rel_lower = None
         if self.project_path:
             try:
-                rel_lower = str(Path(file_path).relative_to(self.project_path)).lower()
+                rel_lower = Path(file_path).relative_to(self.project_path).as_posix().lower()
             except ValueError:
-                pass
+                try:
+                    rel_lower = (
+                        Path(file_path)
+                        .resolve()
+                        .relative_to(Path(self.project_path).resolve())
+                        .as_posix()
+                        .lower()
+                    )
+                except ValueError:
+                    pass
 
         if not self._passes_excludes(path_lower, basename_lower, rel_lower):
             return False
 
-        return self._passes_includes(path_lower)
+        return self._passes_includes(rel_lower if rel_lower is not None else path_lower)
 
     def _passes_line_count(self, line_count: int) -> bool:
         """Check if function passes line count threshold."""

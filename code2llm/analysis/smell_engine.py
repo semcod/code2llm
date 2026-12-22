@@ -253,13 +253,15 @@ def detect_shotgun_surgery(
             var_mutators[key] = set()
         var_mutators[key].add(mutation.scope)
 
-    for (file, var), funcs in var_mutators.items():
+    for file, var in sorted(var_mutators):
+        funcs = var_mutators[(file, var)]
         if len(funcs) >= 5:
-            # Find a representative function to report the smell
-            func_name = list(funcs)[0]
-            func_info = functions.get(func_name)
-            if not func_info:
+            ordered_funcs = sorted(funcs)
+            # Pick a deterministic representative function present in functions
+            func_name = next((fn for fn in ordered_funcs if fn in functions), None)
+            if not func_name:
                 continue
+            func_info = functions[func_name]
 
             smells.append(
                 CodeSmell(
@@ -270,13 +272,13 @@ def detect_shotgun_surgery(
                     severity=0.8,
                     description=(
                         f"Mutation of variable '{var}' spans"
-                        f" {len(funcs)} functions in {file}."
+                        f" {len(ordered_funcs)} functions in {file}."
                         " Changing this logic requires work in many places."
                     ),
                     context={
                         "variable": var,
                         "file": file,
-                        "affected_functions": list(funcs),
+                        "affected_functions": ordered_funcs,
                     },
                 )
             )
