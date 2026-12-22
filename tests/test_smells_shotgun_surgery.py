@@ -95,3 +95,51 @@ def test_same_variable_name_in_two_files_counts_separately_per_file():
 
     assert len(smells) == 1
     assert smells[0].context["file"] == file_a
+
+
+def test_shotgun_surgery_deterministic_across_hash_seeds():
+    """10 independent runs with distinct PYTHONHASHSEED must return identical
+    representative location and affected_functions ordering (PLF-22347)."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    script = """
+import json
+from code2llm.analysis.smells import SmellDetector
+from code2llm.core.models import AnalysisResult, FunctionInfo, Mutation
+
+result = AnalysisResult()
+file = "core/session.py"
+for i in range(6):
+    scope = f"core.session::step_{i}"
+    result.functions[scope] = FunctionInfo(
+        name=f"step_{i}", qualified_name=scope, file=file, line=10 * (i + 1)
+    )
+    result.mutations.append(
+        Mutation(variable="state", file=file, line=10 * (i + 1), type="assign", scope=scope, context="")
+    )
+smells = SmellDetector(result)._detect_shotgun_surgery()
+print(json.dumps([
+    {
+        "name": s.name,
+        "file": s.file,
+        "line": s.line,
+        "affected_functions": s.context["affected_functions"],
+    }
+    for s in smells
+]))
+"""
+    outputs = []
+    for seed in range(1, 11):
+        env = dict(os.environ)
+        env["PYTHONHASHSEED"] = str(seed * 97)
+        out = subprocess.check_output([sys.executable, "-c", script], env=env, text=True)
+        outputs.append(json.loads(out))
+
+    expected = outputs[0]
+    assert len(expected) == 1
+    assert expected[0]["line"] == 10
+    assert expected[0]["affected_functions"] == [f"core.session::step_{i}" for i in range(6)]
+    assert all(o == expected for o in outputs)
